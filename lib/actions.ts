@@ -22,6 +22,21 @@ const UploadSchema = z.object({
     }),
 });
 
+const EditSchema = z.object({
+  title: z.string().min(1, {
+    message: "Title is required",
+  }),
+  image: z
+    .instanceof(File)
+    .refine((file) => file.size === 0 || file.type.startsWith("image/"), {
+      message: "File must be an image",
+    })
+    .refine((file) => file.size < 4000000, {
+      message: "Image must be less than 4MB",
+    })
+    .optional(),
+});
+
 export const uploadImage = async (prevState: unknown, formData: FormData) => {
   const validatedFields = UploadSchema.safeParse(
     Object.fromEntries(formData.entries())
@@ -49,6 +64,62 @@ export const uploadImage = async (prevState: unknown, formData: FormData) => {
     });
   } catch (error) {
     return { message: "Error creating upload" };
+  }
+
+  revalidatePath("/");
+  redirect("/");
+};
+
+export const updateImage = async (
+  id: string,
+  prevState: unknown,
+  formData: FormData
+) => {
+  const validatedFields = EditSchema.safeParse(
+    Object.fromEntries(formData.entries())
+  );
+
+  if (!validatedFields.success) {
+    return {
+      error: z.flattenError(validatedFields.error).fieldErrors,
+    };
+  }
+
+  const data = await getImagesById(id);
+
+  if (!data) {
+    return { message: "Image not found" };
+  }
+
+  const { title, image } = validatedFields.data;
+  let imagePath;
+
+  if (!image || image.size === 0) {
+    imagePath = data.image;
+  } else {
+    await del(data.image);
+
+    const { url } = await put(image.name, image, {
+      access: "public",
+      multipart: true,
+      addRandomSuffix: true,
+    });
+
+    imagePath = url;
+  }
+
+  try {
+    await prisma.upload.update({
+      data: {
+        title,
+        image: imagePath,
+      },
+      where: {
+        id,
+      },
+    });
+  } catch (error) {
+    return { message: "Error updating image" };
   }
 
   revalidatePath("/");
